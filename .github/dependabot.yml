@@ -1,9 +1,9 @@
 ---
 # Every ecosystem of the repository. A release must have been public for a week before it is proposed. The
 # release binaries that the workflows download (actionlint, editorconfig-checker, gitleaks, lychee, npm, shfmt)
-# are no Dependabot ecosystem: script/outdated_tools.sh (Security workflow, weekly) fails while any of them is
-# behind a release that has been public for the same cooldown. The script reads default-days from this file, and
-# requires every ecosystem to set the same value.
+# are no Dependabot ecosystem: script/outdated_tools.sh (Security workflow) fails while any of them is behind a
+# release that has been public for the same cooldown. The script reads default-days from this file, and requires
+# every ecosystem to set the same value and no other cooldown setting.
 updates:
   - cooldown:
       default-days: 7

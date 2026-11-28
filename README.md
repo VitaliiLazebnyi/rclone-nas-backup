@@ -8,10 +8,11 @@ site is static HTML and CSS with no JavaScript.
 Every pull request and every push to `main` runs the workflows below. Every check must report zero findings: there
 are no warning-only levels, no inline suppressions, no switched-off rules and no tool ignore files, and each
 workflow ends with a warning gate (`script/warning_gate.sh`) that fails if the log of any of its jobs contains a
-warning or a deprecation: the words "warn", "warned", "warning" and "warnings", alone or as the end of a longer
-word such as `FutureWarning`, and any word that starts with "deprecate", "deprecating" or "deprecation". A word
-inside an option or variable name (`--max-warnings 0`, `--throw-deprecation`) and a count of zero ("0 warnings",
-"no warnings") do not count.
+warning or a deprecation: the words "warn", "warns", "warned", "warning" and "warnings" in any case, the name of
+a warning class such as `FutureWarning`, and any word that starts with "deprecate", "deprecating" or
+"deprecation". A word inside a longer name (an option or variable such as `--max-warnings 0` or
+`--throw-deprecation`, a camelCase key such as `suppressesMissingFileBaselineWarning`) and a count of zero
+("0 warnings", "no warnings") do not count.
 
 **CI** ([ci.yml](.github/workflows/ci.yml)):
 
@@ -36,16 +37,17 @@ online audits.
 
 **Security** ([security.yml](.github/workflows/security.yml), also weekly): `npm audit` (no advisory of any
 severity), `npm audit signatures` (registry signatures and provenance), `script/check_lockfile.sh` (the lockfile is
-current and resolves every package from registry.npmjs.org), [gitleaks][] over the full history, and on pull
-requests GitHub's dependency review (fails on a vulnerability of any severity in any scope).
+current and resolves every package from registry.npmjs.org), freshness (`script/outdated_tools.sh`), [gitleaks][]
+over the full history, and on pull requests GitHub's dependency review (fails on a vulnerability of any severity
+in any scope).
 
-The weekly run, and a run started by hand, also checks freshness (`script/outdated_tools.sh`): it fails while an
-npm package, a tool of `tools/releases.txt` or Node.js is behind a release that has been public for at least the
-Dependabot cooldown (seven days, read from [.github/dependabot.yml](.github/dependabot.yml)), or while Java or
-Python is behind its newest release. A newer release that is still inside the cooldown is reported and does not
-fail. This check does not run on pull requests and pushes: whether a newer release exists depends on the day, not
-on the commit, so there it would fail changes that have nothing to do with it and ask for the very updates that
-the cooldown holds back.
+The freshness check fails while an npm package, a tool of `tools/releases.txt` or Node.js is behind a release
+that has been public for at least the Dependabot cooldown (seven days, read from
+[.github/dependabot.yml](.github/dependabot.yml)), or while Java or Python is behind its newest release. A newer
+release that is still inside the cooldown is reported and does not fail, so the check never asks for an update
+that the cooldown holds back; once a release is past it, the update is overdue and every run fails, on pull
+requests too, until it is made. A release list that cannot be read, or that does not contain the pinned version,
+fails as well.
 
 **CodeQL** ([codeql.yml](.github/workflows/codeql.yml)) analyzes the workflows (`actions`, the only CodeQL
 language present) with the `security-extended` and `security-and-quality` suites. **OpenSSF Scorecard**
@@ -85,13 +87,14 @@ Supply chain and runners:
 - **No ESLint, unit tests, coverage or mutation testing (Stryker)**: there is no JavaScript to lint, test or
   mutate. `script/no_javascript.sh` fails the build if a script file, `<script>` element or inline event handler
   appears; add those gates together with any JavaScript.
-- **Warning gate**: two kinds of upstream output are skipped, nothing else (a count of zero aside). One line, by
-  its exact text:
-  harden-runner's `disable-sudo-and-containers` removes the docker-ce package, and dpkg notes that it left
-  `/usr/libexec/docker` in place (any other dpkg warning still fails). And the JSON that `ossf/scorecard-action`
-  prints (the triggering event, with its commit messages, and the SARIF results, where every check reads
-  `"problem.severity": "warning"`); the log messages of that step are still checked, and the findings go to code
-  scanning.
+- **Warning gate**: three kinds of upstream output are skipped, nothing else (a count of zero aside). Two lines,
+  each by its exact text: harden-runner's `disable-sudo-and-containers` removes the docker-ce package, and dpkg
+  notes that it left `/usr/libexec/docker` in place (any other dpkg warning still fails); and Lighthouse's
+  progress line `LH:status Trace Engine parse:Warnings:finalize`, which names a step of its trace engine (what
+  Lighthouse itself reports is in the report's run warnings, which fail the audit). And the JSON that
+  `ossf/scorecard-action` prints (the triggering event, with its commit messages, and the SARIF results, where
+  every check reads `"problem.severity": "warning"`); the log messages of that step are still checked, and the
+  findings go to code scanning.
 - **No OpenSSF Scorecard threshold for each npm dependency**: the checked dependencies are development tools
   (Lighthouse, pa11y with Puppeteer, Stylelint, html-validate, markdownlint, Prettier) whose transitive trees
   include many small packages without a Scorecard; dependency review, `npm audit` and `npm audit signatures`
@@ -101,9 +104,10 @@ Supply chain and runners:
 
 `script/check.sh` runs the checks of the CI, Workflow lint and Security workflows with the same settings (the
 GitHub-hosted dependency review, CodeQL, Scorecard and warning gates aside); its header lists what it needs.
-`script/check.sh --fast` runs the offline static checks; enable it as the pre-commit hook with
-`git config core.hooksPath .githooks`. Both scan the staged changes for secrets as well as the history. The hook
-checks the files as they are in the working tree, so stage everything that belongs to the commit first.
+`script/check.sh --fast` runs the offline static checks, `script/self_test.sh` included (about half a minute);
+enable it as the pre-commit hook with `git config core.hooksPath .githooks`. Both scan the staged changes for
+secrets as well as the history. The hook checks the files as they are in the working tree, so stage everything
+that belongs to the commit first.
 
 The full run gives zizmor and lychee a GitHub token. Set `CHECK_GITHUB_TOKEN` to a fine-grained token with
 read-only access to public repositories and no other permission; without it they get the token of `gh`, which can

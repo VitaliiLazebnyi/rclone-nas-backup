@@ -29,6 +29,15 @@ expect() {
   fi
 }
 
+# expect_fail_with <text> <description> <command>...: the command must fail, and its output must hold the text
+# (so that a command that fails for another reason does not count).
+expect_fail_with() {
+  local text=${1} description=${2}
+  shift 2
+  expect fail "${description}" "$@"
+  expect pass "${description}: the output holds \"${text}\"" grep -qF -e "${text}" <<< "${output}"
+}
+
 # Prints the path of a new repository that holds a copy of the scripts.
 sandbox() {
   local box
@@ -89,6 +98,17 @@ flagged=(
   'the user was warned about it'
   $'\033[33mwarning:\033[0m in color'
   'dpkg: warning: something else happened'
+  '(node:2345) ExperimentalWarning: this feature could change at any time'
+  'example.py:3: PendingDeprecationWarning: this goes away later'
+  $'\033[1m\033[33mWARNINGS\033[0m were found'
+  'the build warns about it'
+  'step exited 0 warning: disk nearly full'
+  'There is no warning: the tool crashed'
+  'Warnings: 0'
+  $'warning: the byte \xff is no valid UTF-8'
+  '2026-11-28T22:30:23.0138235Z 2026-11-28T22:30:21.453Z LH:status Trace Engine parse:Warnings:other'
+  '2026-11-23T18:36:57.2165998Z                         "problem.severity": "warning",'
+  '2026-11-28T22:30:57.7921113Z Sat, 28 Nov 2026 22:30:57 GMT:dpkg: warning: something else happened'
 )
 printf '%s\n' "${flagged[@]}" > "${box}/log"
 expect fail 'warning_gate.sh on lines that hold a warning' gate
@@ -106,9 +126,47 @@ passing=(
   'No warnings found.'
   "dpkg: warning: while removing docker-ce, directory '/usr/libexec/docker' not empty so not removed"
   'Looking forward to the award'
+  '"showWarnings": false, "ignoreWarnings": [], "maxWarnings": 0'
+  $'the byte \xff is no valid UTF-8'
+)
+# Lines of the logs of this repository's own workflow runs, as the logs API serves them.
+passing+=(
+  '2026-11-28T22:29:38.0075838Z     "suppressesMissingFileBaselineWarning": true,'
+  '2026-11-28T22:30:23.0138235Z 2026-11-28T22:30:21.453Z LH:status Trace Engine parse:Warnings:finalize'
+  '2026-11-28T22:29:29.1080544Z   NODE_OPTIONS: --throw-deprecation'
+  "2026-11-28T22:29:38.3259138Z ##[group]Run node_modules/.bin/stylelint --max-warnings 0 '**/*.css'"
+  '2026-11-28T22:32:44.7263828Z ##[group]Run script/warning_gate.sh'
+  '2026-11-28T22:32:46.2840937Z No warnings in the log of job "Secret scanning (gitleaks)"'
+)
+tar='[command]/usr/bin/tar xz --warning=no-unknown-keyword --overwrite'
+temp=/home/runner/work/_temp
+dpkg="dpkg: warning: while removing docker-ce, directory '/usr/libexec/docker' not empty so not removed"
+passing+=(
+  "2026-11-28T22:29:30.8049226Z ${tar} -C ${temp}/98e2f1f3-c20e-4f16-bb29-c9e80e62403a -f ${temp}/38110f13"
+  "2026-11-28T22:32:11.1041451Z Sat, 28 Nov 2026 22:32:08 GMT:${dpkg}"
 )
 printf '%s\n' "${passing[@]}" > "${box}/log"
 expect pass 'warning_gate.sh on lines that hold no warning' gate
+
+# The JSON that ossf/scorecard-action prints is skipped (lines of the Scorecard log of this repository); a log
+# message of that step, and the same JSON printed by any other step, are not.
+scorecard=(
+  '2026-11-23T18:36:48.9354764Z ##[group]Run ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e'
+  '2026-11-23T18:36:51.2325074Z 2026/11/23 18:36:51 {'
+  '2026-11-23T18:36:51.2328237Z "schedule": "30 6 * * 1",'
+  '2026-11-23T18:36:57.2165998Z                         "problem.severity": "warning",'
+  '2026-11-23T18:36:57.2340426Z                   "text": "score is 0: project is not fuzzed:\nWarn: no fuzzer found"'
+)
+printf '%s\n' "${scorecard[@]}" > "${box}/log"
+expect pass 'warning_gate.sh on the JSON that the scorecard-action step prints' gate
+printf '%s\n' "${scorecard[@]}" '2026-11-23T18:36:57.3000000Z 2026/11/23 18:36:57 warning: something happened' \
+  > "${box}/log"
+expect_fail_with '6:' 'warning_gate.sh on a log message of the scorecard-action step' gate
+printf '%s\n' "${scorecard[@]}" '2026-11-23T18:36:58.0000000Z ##[group]Run example/action@0000' "${scorecard[@]:3:1}" \
+  > "${box}/log"
+expect_fail_with '7:' 'warning_gate.sh on the same JSON after the scorecard-action step' gate
+printf '%s\n' "${scorecard[@]:1}" > "${box}/log"
+expect fail 'warning_gate.sh on the same JSON without the scorecard-action step' gate
 
 # --- forbidden_suppressions.sh
 box=$(sandbox)
@@ -136,6 +194,11 @@ suppressions=(
   'pa11y/example.json:{ "threshold": 2 }'
   'style.css:/* stylelint-disable */'
 )
+box=$(sandbox)
+put "${box}" .github/workflows/example.yml '      - run: gitleaks git --log-opts=-1 --exit-code 1 .'
+expect_fail_with 'Forbidden (gitleaks scan narrowed)' 'forbidden_suppressions.sh on a gitleaks scan of one commit' \
+  "${box}/script/forbidden_suppressions.sh"
+
 for example in "${suppressions[@]}"; do
   box=$(sandbox)
   put "${box}" "${example%%:*}" "${example#*:}"
@@ -194,7 +257,9 @@ expect fail 'check_integrity.sh on a page without a stylesheet' "${box}/script/c
 box=$(sandbox)
 answers="${box}/answers"
 mkdir "${answers}"
+# gh: answers only when it is asked for every page of the releases; tool.json holds one JSON array for each page.
 stand_in "${box}/bin" gh << 'STAND_IN'
+[[ " ${*} " == *' --paginate '* ]] || exit 1
 cat "${SELF_TEST_ANSWERS}/tool.json"
 STAND_IN
 stand_in "${box}/bin" npm << 'STAND_IN'
@@ -257,12 +322,13 @@ package_releases() {
   jq --null-input --argjson time "${time}" --arg latest "${latest}" \
     '{ time: $time, "dist-tags": { latest: $latest } }' > "${answers}/package.json"
 }
-# tool_releases <tag> <date>...: the answer of the GitHub releases API.
+# tool_releases <tag> <date>...: the answer of the GitHub releases API, as one page. A tag that ends in "(draft)" or
+# "(prerelease)" is marked as one.
 tool_releases() {
   local releases='[]'
   while (($# > 0)); do
-    releases=$(jq --arg tag "${1}" --arg date "${2}" \
-      '. + [{ tag_name: $tag, published_at: $date, draft: false, prerelease: false }]' <<< "${releases}")
+    releases=$(jq --arg tag "${1%(*}" --arg date "${2}" --arg kind "${1#"${1%(*}"}" '. + [{ tag_name: $tag,
+      published_at: $date, draft: ($kind == "(draft)"), prerelease: ($kind == "(prerelease)") }]' <<< "${releases}")
     shift 2
   done
   printf '%s\n' "${releases}" > "${answers}/tool.json"
@@ -280,12 +346,34 @@ expect pass 'outdated_tools.sh names the release inside the cooldown' grep -qF '
 
 current
 package_releases 1.0.0 "${day30}" 1.0.1 "${day8}"
-expect fail 'outdated_tools.sh on an npm release past the cooldown' outdated
+expect_fail_with 'example (npm) is pinned to 1.0.0, but 1.0.1 has been public for at least 7 days' \
+  'outdated_tools.sh on an npm release past the cooldown' outdated
 
 current
 package_releases 1.0.0 "${day30}" 1.0.1 "${day8}" 1.0.2 "${day1}"
-expect fail 'outdated_tools.sh on an npm release past the cooldown that a newer one follows' outdated
-expect pass 'outdated_tools.sh names the release past the cooldown' grep -qF 'but 1.0.1 has been public' <<< "${output}"
+expect_fail_with 'but 1.0.1 has been public' \
+  'outdated_tools.sh on an npm release past the cooldown that a newer one follows' outdated
+
+current
+package_releases 2.0.0 "${day8}" 1.0.0 "${day30}"
+expect pass 'outdated_tools.sh on an npm release above the one that the registry tags as the latest' outdated
+
+# Versions are ordered by their numbers, not as text: 1.10.0 is newer than 1.9.0, and 1.9.0 is older than 1.10.0.
+current
+printf '{ "devDependencies": { "example": "1.9.0" } }\n' > "${box}/package.json"
+package_releases 1.9.0 "${day30}" 1.10.0 "${day8}"
+expect_fail_with 'but 1.10.0 has been public' 'outdated_tools.sh on npm 1.10.0 past the cooldown, pinned to 1.9.0' \
+  outdated
+
+current
+printf '{ "devDependencies": { "example": "1.10.0" } }\n' > "${box}/package.json"
+package_releases 1.9.0 "${day8}" 1.10.0 "${day30}"
+expect pass 'outdated_tools.sh on npm 1.9.0, pinned to 1.10.0' outdated
+
+current
+package_releases 1.0.1 "${day30}"
+expect_fail_with 'example (npm): the pinned version 1.0.0 is not among the releases' \
+  'outdated_tools.sh on an npm package whose pinned version the registry does not list' outdated
 
 current
 tool_releases v3.0.1 "${day2}" v3.0.0 "${day30}"
@@ -293,36 +381,96 @@ expect pass 'outdated_tools.sh on a tool release inside the cooldown' outdated
 
 current
 tool_releases v3.0.1 "${day8}" v3.0.0 "${day30}"
-expect fail 'outdated_tools.sh on a tool release past the cooldown' outdated
+expect_fail_with 'shfmt is pinned to 3.0.0, but 3.0.1 has been public' \
+  'outdated_tools.sh on a tool release past the cooldown' outdated
+
+current
+tool_releases 'v3.1.0(prerelease)' "${day8}" 'v3.2.0(draft)' "${day8}" v3.0.0 "${day30}"
+expect pass 'outdated_tools.sh on a pre-release and a draft of a tool past the cooldown' outdated
+
+# The releases of a tool come in pages; every page counts.
+current
+tool_releases v2.9.9 "${day10}"
+page=$(< "${answers}/tool.json")
+tool_releases v3.0.0 "${day30}"
+printf '%s\n' "${page}" >> "${answers}/tool.json"
+expect pass 'outdated_tools.sh on a tool whose pinned release is on the second page' outdated
+tool_releases v3.0.0 "${day30}"
+page=$(< "${answers}/tool.json")
+tool_releases v3.0.1 "${day8}"
+printf '%s\n' "${page}" >> "${answers}/tool.json"
+expect_fail_with 'but 3.0.1 has been public' \
+  'outdated_tools.sh on a tool release past the cooldown that is on another page than the pinned one' outdated
+
+# An answer that does not hold the pinned release says nothing about what is newer.
+current
+tool_releases
+expect_fail_with 'shfmt: the pinned version 3.0.0 is not among the releases' \
+  'outdated_tools.sh on a tool without releases' outdated
+
+current
+tool_releases 4.0.0 "${day30}" 3.0.0 "${day30}"
+expect_fail_with 'shfmt: the pinned version 3.0.0 is not among the releases' \
+  'outdated_tools.sh on a tool whose tags are no longer written v1.2.3' outdated
+
+current
+tool_releases v3.0.1 unknown v3.0.0 "${day30}"
+expect_fail_with 'shfmt: the releases could not be read' 'outdated_tools.sh on a tool release without a date' outdated
 
 current
 printf '[{ "version": "v26.1.0", "date": "2026-01-02" }, { "version": "v26.0.0", "date": "2026-01-01" }]\n' \
   > "${answers}/node.json"
-expect fail 'outdated_tools.sh on a Node.js release past the cooldown' outdated
+expect_fail_with 'Node.js is pinned to 26.0.0, but 26.1.0 has been public' \
+  'outdated_tools.sh on a Node.js release past the cooldown' outdated
+
+current
+printf '[]\n' > "${answers}/node.json"
+expect_fail_with 'Node.js: the pinned version 26.0.0 is not among the releases' \
+  'outdated_tools.sh on a Node.js index without releases' outdated
+
+current
+printf '[{ "version": "v26.1.0" }, { "version": "v26.0.0", "date": "2026-01-01" }]\n' > "${answers}/node.json"
+expect_fail_with 'Node.js: the releases could not be read' 'outdated_tools.sh on a Node.js release without a date' \
+  outdated
+
+current
+printf '          java-version: "26"\n' > "${box}/.github/workflows/ci.yml"
+expect_fail_with 'Java (Temurin) is pinned to 26, but the newest release is 27' \
+  'outdated_tools.sh on a newer Java release' outdated
 
 current
 printf '      default-days: 7\n      default-days: 3\n' > "${box}/.github/dependabot.yml"
-expect fail 'outdated_tools.sh when the Dependabot cooldowns differ' outdated
+expect_fail_with 'must set the same cooldown default-days' \
+  'outdated_tools.sh when the Dependabot cooldowns differ' outdated
+
+current
+printf '      default-days: 7\n      semver-major-days: 30\n' > "${box}/.github/dependabot.yml"
+expect_fail_with 'no other cooldown setting' \
+  'outdated_tools.sh when a Dependabot cooldown has a setting that this check does not apply' outdated
 
 current
 printf '[{ "version": "3.15.0", "stable": true }]\n' > "${answers}/python.json"
-expect fail 'outdated_tools.sh when the linters have wheels for the newer Python' outdated
+expect_fail_with 'Python is pinned to 3.14, but the newest release is 3.15' \
+  'outdated_tools.sh when the linters have wheels for the newer Python' outdated
 
 printf '%s\n' "${no_wheel}" > "${answers}/pip-3.15"
 expect pass 'outdated_tools.sh when a linter has no wheel for the newer Python' outdated
 
 printf 'ERROR: Could not install packages due to an OSError: connection refused\n%s\n' "${no_wheel}" \
   > "${answers}/pip-3.15"
-expect fail 'outdated_tools.sh when pip reports anything besides a missing wheel' outdated
+expect_fail_with 'have wheels for Python 3.15 is unknown' \
+  'outdated_tools.sh when pip reports anything besides a missing wheel' outdated
 
 printf '%s\n' "${no_wheel}" > "${answers}/pip-3.15"
 printf '%s\n' "${no_wheel}" > "${answers}/pip-3.14"
-expect fail 'outdated_tools.sh when the wheels for the pinned Python cannot be downloaded either' outdated
+expect_fail_with 'could not be downloaded for the pinned Python 3.14' \
+  'outdated_tools.sh when the wheels for the pinned Python cannot be downloaded either' outdated
 
 : > "${answers}/pip-3.14"
 printf '[{ "version": "3.16.0", "stable": true }]\n' > "${answers}/python.json"
 printf '%s\n' "${no_wheel}" > "${answers}/pip-3.16"
-expect fail 'outdated_tools.sh when Python is two minor versions behind' outdated
+expect_fail_with 'more than one minor version behind the newest release 3.16' \
+  'outdated_tools.sh when Python is two minor versions behind' outdated
 
 if ((failed > 0)); then
   printf '%s of %s examples failed.\n' "${failed}" "${examples}"

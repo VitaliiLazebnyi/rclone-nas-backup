@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Runs the checks of the CI, Workflow lint and Security workflows locally, with the same tools and settings, and
 # fails if any of them fails. Only the checks that need GitHub itself (dependency review, CodeQL, OpenSSF
-# Scorecard, the warning gates over the job logs) and the egress policy of harden-runner are CI-only. The full run
-# includes the freshness check that CI runs weekly (script/outdated_tools.sh).
+# Scorecard, the warning gates over the job logs) and the egress policy of harden-runner are CI-only.
 #
 # Usage: script/check.sh          every check
 #        script/check.sh --fast   the offline static checks only (the pre-commit hook): no browser audits, no
 #                                 link check, no registry or advisory lookups. It scans the staged changes for
-#                                 secrets; the other checks read the files of the working tree.
+#                                 secrets; the other checks read the files of the working tree. It includes
+#                                 script/self_test.sh, which takes most of its time (about half a minute).
 #
 # Needs: Node.js (.node-version) with the npm dependencies installed (`npm ci`), Python 3 (the linters of
 # tools/requirements.txt are installed into .venv-tools/ on first use), Java (Nu validator), jq, and on the PATH

@@ -8,39 +8,53 @@ set -euo pipefail
 
 : "${GH_TOKEN:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${GATE_JOB_NAME:?}"
 
-# Case-insensitive, and written without GNU extensions (no \b, \w or lookaround), so that GNU grep (CI) and BSD
-# grep (macOS) agree. A line matches when it holds:
-# - "warn", "warns", "warned", "warning" or "warnings" as a whole word or as the end of one: "npm warn", "[warn]",
-#   "Warning:", "WARNING", "::warning", "##[warning]", "found 3 warnings", "Compiled with warnings." and the Python
-#   categories ("FutureWarning", "UserWarning", "DeprecationWarning", ...);
-# - a word that starts with "deprecate", "deprecating" or "deprecation": "deprecated", "DEPRECATION" and GitHub's
-#   "Node.js 20 actions are deprecated".
-# A word that is part of an option or variable name does not match (it follows a "-" or a "_", or a "_" follows
-# it): "--max-warnings 0", tar's "--warning=...", "--throw-deprecation" (NODE_OPTIONS, echoed by the runner for
-# every step) or "script/warning_gate.sh".
-pattern='(^|[^-[:alnum:]_])([[:alpha:]]*warn(s|ed|ing|ings)?($|[^[:alnum:]_])|deprecate|deprecating|deprecation)'
+# The log is read as bytes: a line that holds a byte that is no valid UTF-8 is searched like any other (in a UTF-8
+# locale, GNU grep drops such a line as binary and BSD sed stops at it), and the classes below mean ASCII.
+export LC_ALL=C
+
+# Written without GNU extensions (no \b, \w or lookaround), so that GNU grep (CI) and BSD grep (macOS) agree. A
+# line matches when it holds:
+# - "warn", "warns", "warned", "warning" or "warnings" in any case, as a whole word: "npm warn", "[warn]",
+#   "Warning:", "WARNING", "::warning", "##[warning]", "found 3 warnings", "Compiled with warnings.";
+# - the name of a warning class, written as capitalized words that end in "Warning": "FutureWarning",
+#   "UserWarning", "ExperimentalWarning", "PendingDeprecationWarning";
+# - a word, in any case, that starts with "deprecate", "deprecating" or "deprecation": "deprecated", "DEPRECATION"
+#   and GitHub's "Node.js 20 actions are deprecated".
+# A word that is part of a longer name does not match: an option or a variable (the word follows a "-" or a "_",
+# or a "_" follows it), as in "--max-warnings 0", tar's "--warning=...", "--throw-deprecation" (NODE_OPTIONS,
+# echoed by the runner for every step) or "script/warning_gate.sh"; and a camelCase key that only ends in the
+# word, as in "suppressesMissingFileBaselineWarning" of the configuration that github/codeql-action prints.
+word='[Ww][Aa][Rr][Nn]([Ss]|[Ee][Dd]|[Ii][Nn][Gg][Ss]?)?'
+class='([[:upper:]][[:lower:][:digit:]]+)+Warning'
+deprecation='[Dd][Ee][Pp][Rr][Ee][Cc][Aa][Tt]([Ee]|[Ii][Nn][Gg]|[Ii][Oo][Nn])'
+pattern="(^|[^-[:alnum:]_])((${word}|${class})(\$|[^[:alnum:]_])|${deprecation})"
 # A count of zero is not a warning: "0 warnings", "0 errors, 0 warnings" and "no warnings" are removed from a
 # matching line before it is judged again. Only these exact forms: "10 warnings" and "1.0 warnings" still fail, and
-# so does the rest of the line ("0 warnings, 1 deprecated").
-zero='(^|[^[:alnum:]_.,-])(0|[Nn][Oo]) +[Ww][Aa][Rr][Nn][Ii][Nn][Gg][Ss]?($|[^[:alnum:]_])'
+# so do the rest of the line ("0 warnings, 1 deprecated"), a message that the word starts ("exited 0 warning:
+# disk full") and the other ways to write the count ("warnings: 0").
+zero='(^|[^[:alnum:]_.,-])(0|[Nn][Oo]) +[Ww][Aa][Rr][Nn][Ii][Nn][Gg][Ss]?($|[^[:alnum:]_:])'
 # Upstream output that is not a warning about this repository; nothing else is skipped:
 # - harden-runner's disable-sudo-and-containers removes the docker-ce package, and dpkg notes that a directory of
 #   it was left in place. Only this exact message is skipped; any other dpkg warning still fails.
+# - Lighthouse names the step of its trace engine that collects the warnings of the trace ("Warnings") in a
+#   progress line of every run. Only this exact line is skipped; what the step finds is in the report's
+#   runWarnings, which fail script/browser_audit.sh.
 # - ossf/scorecard-action prints the JSON of the triggering event (commit messages included) and of its SARIF
 #   results, in which every check has `"problem.severity": "warning"`; the findings themselves go to code
 #   scanning. Only the JSON lines of that step (those that start with a quote or a bracket) are skipped; its log
 #   messages are still checked.
-upstream="dpkg: warning: while removing docker-ce, directory '/usr/libexec/docker' not empty so not removed\$"
+upstream="(dpkg: warning: while removing docker-ce, directory '/usr/libexec/docker' not empty so not removed"
+upstream+='| LH:status Trace Engine parse:Warnings:finalize)$'
 
 # Prints the lines of a log (stdin) that hold a warning, each with its line number.
 warnings() {
   local hit rest
   # Without the terminal colors: in "ESC[33mwarning", the "m" would make the word part of a longer one.
-  sed -e $'s/\033\\[[0-9;]*[A-Za-z]//g' | { grep -niE -e "${pattern}" || true; } \
-    | { grep -vE -e "${upstream}" || true; } | while IFS= read -r hit; do
+  sed -e $'s/\033\\[[0-9;]*[A-Za-z]//g' | { grep -anE -e "${pattern}" || true; } \
+    | { grep -avE -e "${upstream}" || true; } | while IFS= read -r hit; do
     # The separator keeps the words on both sides of a removed count apart.
     rest=$(sed -E -e "s/${zero}/ | /g" <<< "${hit#*:}")
-    if grep -qiE -e "${pattern}" <<< "${rest}"; then
+    if grep -aqE -e "${pattern}" <<< "${rest}"; then
       printf '%s\n' "${hit}"
     fi
   done

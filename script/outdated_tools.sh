@@ -3,10 +3,10 @@
 # Dependabot cooldown (the default-days of .github/dependabot.yml): the npm packages of package.json, the tools of
 # tools/releases.txt (release binaries and npm) and Node.js (.node-version). A newer release that is still inside
 # the cooldown is reported and does not fail, so this check never asks for an update that Dependabot is told to
-# hold back. Python (.python-version) and the Java of the Nu validator (the java-version of the CI workflow) are
+# hold back (it rejects a dependabot.yml with any cooldown setting besides default-days, which it would not
+# apply). Python (.python-version) and the Java of the Nu validator (the java-version of the CI workflow) are
 # compared with the newest release directly: their indexes publish no release date.
-# Run by the weekly and the manually started Security workflow, and by script/check.sh; not on pull requests,
-# whose result must not depend on the day they run.
+# Run by the Security workflow (pull requests, main, weekly) and by script/check.sh.
 # Needs curl, jq, npm, Python 3 with pip, and gh, authenticated (GH_TOKEN in CI).
 set -euo pipefail
 
@@ -22,6 +22,12 @@ if [[ ! ${days} =~ ^[0-9]+$ ]]; then
   echo '.github/dependabot.yml must set the same cooldown default-days for every ecosystem' >&2
   exit 1
 fi
+# This check applies default-days alone. A longer cooldown for some releases, or a list of the packages that have
+# one, would make Dependabot hold back a release that this check then demands.
+if grep -qE -e '^ *(semver-(major|minor|patch)-days|include|exclude):' "${root}/.github/dependabot.yml"; then
+  echo '.github/dependabot.yml must set default-days and no other cooldown setting' >&2
+  exit 1
+fi
 
 status=0
 compare() {
@@ -35,18 +41,26 @@ compare() {
 }
 
 # Takes the releases of <name> as a JSON array of {version, date} (the date as 2026-01-31T00:00:00Z) and fails when
-# a release newer than <pinned> is at least ${days} days old. Only the releases numbered like 1.2.3 count.
+# a release newer than <pinned> is at least ${days} days old. Only the releases numbered like 1.2.3 count, and
+# <pinned> must be one of them: a list without it (an empty answer, tags that are written differently) says
+# nothing about what is newer.
 compare_aged() {
   local name=${1} pinned=${2} releases=${3}
-  local due='' newest=''
-  read -r due newest < <(jq --raw-output --arg pinned "${pinned}" --argjson days "${days}" '
+  local due='' newest='' listed=''
+  read -r due newest listed < <(jq --raw-output --arg pinned "${pinned}" --argjson days "${days}" '
     def parts: split(".") | map(tonumber);
     ($pinned | parts) as $have
-    | map(select(.version | test("^[0-9]+([.][0-9]+)*$")) | select((.version | parts) > $have))
-    | (map(select(now - (.date | fromdateiso8601) >= $days * 86400)) | max_by(.version | parts)) as $due
-    | "\($due.version // "-") \(max_by(.version | parts).version // "-")"' <<< "${releases}") || true
-  if [[ -z ${due} ]]; then
+    | map(select(.version | test("^[0-9]+([.][0-9]+)*$"))) as $releases
+    | ($releases | map(select((.version | parts) > $have))) as $newer
+    | ($newer | map(select(now - (.date | fromdateiso8601) >= $days * 86400)) | max_by(.version | parts)) as $due
+    | ($newer | max_by(.version | parts)) as $newest
+    | "\($due.version // "-") \($newest.version // "-") \($releases | any(.version == $pinned))"' \
+    <<< "${releases}") || true
+  if [[ -z ${listed} ]]; then
     printf '::error::%s: the releases could not be read\n' "${name}"
+    status=1
+  elif [[ ${listed} != true ]]; then
+    printf '::error::%s: the pinned version %s is not among the releases\n' "${name}" "${pinned}"
     status=1
   elif [[ ${due} != - ]]; then
     printf '::error::%s is pinned to %s, but %s has been public for at least %s days\n' \
@@ -80,11 +94,13 @@ while read -r package version; do
   compare_aged "${package} (npm)" "${version}" "${releases}"
 done <<< "${packages}"
 
-# The release tags read v1.2.3, or lychee-v1.2.3 for lychee. Drafts and pre-releases do not count.
+# The release tags read v1.2.3, or lychee-v1.2.3 for lychee. Drafts and pre-releases do not count. Every page of
+# the releases is read (gh prints one JSON array for each): a repository that also publishes other packages, as
+# npm/cli does, moves the pinned release off the first page within months.
 tools=$("${root}/script/install_tools.sh" --list)
 while read -r tool version repo; do
-  releases=$(gh api "repos/${repo}/releases?per_page=100" \
-    | jq --arg tool "${tool}" 'map(select((.draft or .prerelease) | not)
+  releases=$(gh api --paginate "repos/${repo}/releases?per_page=100" \
+    | jq --slurp --arg tool "${tool}" 'add | map(select((.draft or .prerelease) | not)
         | select(.tag_name | test("^(\($tool)-)?v[0-9]+([.][0-9]+)*$"))
         | {version: (.tag_name | sub("^(\($tool)-)?v"; "")), date: .published_at})')
   compare_aged "${tool}" "${version}" "${releases}"
