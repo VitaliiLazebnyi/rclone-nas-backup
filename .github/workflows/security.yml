@@ -14,7 +14,7 @@ env:
 
 jobs:
   dependencies:
-    name: Dependencies (npm audit, registry signatures, newest releases)
+    name: Dependencies (npm audit, registry signatures, lockfile)
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -22,9 +22,9 @@ jobs:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           allowed-endpoints: >-
-            api.adoptium.net:443 api.github.com:443 files.pythonhosted.org:443 github.com:443 nodejs.org:443
-            objects.githubusercontent.com:443 pypi.org:443 raw.githubusercontent.com:443 registry.npmjs.org:443
-            release-assets.githubusercontent.com:443 tuf-repo-cdn.sigstore.dev:443
+            api.github.com:443 github.com:443 nodejs.org:443 objects.githubusercontent.com:443
+            raw.githubusercontent.com:443 registry.npmjs.org:443 release-assets.githubusercontent.com:443
+            tuf-repo-cdn.sigstore.dev:443
           disable-sudo-and-containers: true
           egress-policy: block
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,16 +45,6 @@ jobs:
         run: npm audit --audit-level=low
       - name: Registry signatures and provenance attestations
         run: npm audit signatures
-      - name: Every npm package is on its newest release
-        run: npm outdated
-      # Python is needed to check whether the pinned linters have wheels for a newer Python (below).
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        name: Every pinned tool and runtime is on its newest release
-        run: script/outdated_tools.sh
     timeout-minutes: 15
 
   # Requires the repository's dependency graph (Settings > Code security).
@@ -84,6 +74,44 @@ jobs:
           fail-on-severity: low
     timeout-minutes: 10
 
+  # Whether a newer release exists depends on the day, not on the commit: on a pull request or a push this check
+  # would fail changes that have nothing to do with it, and a green commit could turn red when re-run. It runs
+  # weekly and when the workflow is started by hand, and it gives every release the cooldown of Dependabot.
+  freshness:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Freshness (npm packages, pinned tools and runtimes)
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          allowed-endpoints: >-
+            api.adoptium.net:443 api.github.com:443 files.pythonhosted.org:443 github.com:443 nodejs.org:443
+            objects.githubusercontent.com:443 pypi.org:443 raw.githubusercontent.com:443 registry.npmjs.org:443
+            release-assets.githubusercontent.com:443
+          disable-sudo-and-containers: true
+          egress-policy: block
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      # The npm of tools/releases.txt, verified against its pinned SHA-256 (rather than
+      # `npm install --global npm@...`, an install outside any lockfile).
+      - name: Install npm (tools/releases.txt)
+        run: script/install_tools.sh "${RUNNER_TEMP}/npm" npm
+      # Python is needed to check whether the pinned linters have wheels for a newer Python.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        name: No npm package, pinned tool or runtime is behind a release that is past the cooldown
+        run: script/outdated_tools.sh
+    timeout-minutes: 15
+
   gitleaks:
     name: Secret scanning (gitleaks)
     permissions:
@@ -109,7 +137,7 @@ jobs:
   warning-gate:
     if: ${{ !cancelled() }}
     name: Warning gate (Security)
-    needs: [dependencies, dependency-review, gitleaks]
+    needs: [dependencies, dependency-review, freshness, gitleaks]
     permissions:
       actions: read # reads the logs of the other jobs of this run
       contents: read
@@ -139,7 +167,8 @@ name: Security
     branches: [main]
   push:
     branches: [main]
-  # New advisories and new releases appear without a change to the repository.
+  # New advisories and new releases appear without a change to the repository. The freshness job runs only here
+  # and on workflow_dispatch.
   schedule:
     - cron: 17 4 * * 1
   workflow_dispatch: {}

@@ -7,7 +7,11 @@ site is static HTML and CSS with no JavaScript.
 
 Every pull request and every push to `main` runs the workflows below. Every check must report zero findings: there
 are no warning-only levels, no inline suppressions, no switched-off rules and no tool ignore files, and each
-workflow ends with a warning gate that fails if the log of any of its jobs contains a warning or a deprecation.
+workflow ends with a warning gate (`script/warning_gate.sh`) that fails if the log of any of its jobs contains a
+warning or a deprecation: the words "warn", "warned", "warning" and "warnings", alone or as the end of a longer
+word such as `FutureWarning`, and any word that starts with "deprecate", "deprecating" or "deprecation". A word
+inside an option or variable name (`--max-warnings 0`, `--throw-deprecation`) and a count of zero ("0 warnings",
+"no warnings") do not count.
 
 **CI** ([ci.yml](.github/workflows/ci.yml)):
 
@@ -15,12 +19,14 @@ workflow ends with a warning gate that fails if the log of any of its jobs conta
   rules, see [.stylelintrc.yaml](.stylelintrc.yaml)), [markdownlint][] (every rule), [yamllint][] (`--strict`,
   every rule), [ShellCheck][] (`--enable=all --severity=style`), [shfmt][], [editorconfig-checker][] (every tracked
   file), [typos][], `script/forbidden_suppressions.sh` (no suppression comment of any tool, no switched-off or
-  lowered rule, no weakened tool option, no tool ignore file), `script/no_javascript.sh` and
-  `script/check_integrity.sh` (the Subresource Integrity hash of the stylesheet).
+  lowered rule, no weakened tool option, no step whose failure is ignored or that is switched off, no tool ignore
+  file), `script/no_javascript.sh`, `script/check_integrity.sh` (every stylesheet link is `style.css` with its
+  current Subresource Integrity hash) and `script/self_test.sh` (examples that these scripts, the warning gate and
+  the freshness check must reject or accept).
 - **HTML**: [html-validate][] (`recommended` and `document` presets plus every opt-in rule) and the
   [W3C Nu validator][vnu] with `--Werror` on the HTML, CSS and SVG.
 - **Accessibility and Lighthouse** (`script/browser_audit.sh`, on every page): [pa11y][] with axe-core (WCAG 2.0,
-  2.1 and 2.2 A and AA, best practices) and with HTML_CodeSniffer (WCAG 2 AA), warnings and notices included; every
+  2.1 and 2.2 A and AA, best practices) and with HTML_CodeSniffer (WCAG 2 AA), warnings included; every
   [Lighthouse][] category (performance, accessibility, best practices, SEO, agentic browsing) must score 100.
 - **Links**: [lychee][] checks every internal link and `#anchor` and every external link.
 
@@ -30,9 +36,16 @@ online audits.
 
 **Security** ([security.yml](.github/workflows/security.yml), also weekly): `npm audit` (no advisory of any
 severity), `npm audit signatures` (registry signatures and provenance), `script/check_lockfile.sh` (the lockfile is
-current and resolves every package from registry.npmjs.org), `npm outdated` and `script/outdated_tools.sh` (every
-dependency, tool, Node.js and Java on its newest release), [gitleaks][] over the full history, and on pull
+current and resolves every package from registry.npmjs.org), [gitleaks][] over the full history, and on pull
 requests GitHub's dependency review (fails on a vulnerability of any severity in any scope).
+
+The weekly run, and a run started by hand, also checks freshness (`script/outdated_tools.sh`): it fails while an
+npm package, a tool of `tools/releases.txt` or Node.js is behind a release that has been public for at least the
+Dependabot cooldown (seven days, read from [.github/dependabot.yml](.github/dependabot.yml)), or while Java or
+Python is behind its newest release. A newer release that is still inside the cooldown is reported and does not
+fail. This check does not run on pull requests and pushes: whether a newer release exists depends on the day, not
+on the commit, so there it would fail changes that have nothing to do with it and ask for the very updates that
+the cooldown holds back.
 
 **CodeQL** ([codeql.yml](.github/workflows/codeql.yml)) analyzes the workflows (`actions`, the only CodeQL
 language present) with the `security-extended` and `security-and-quality` suites. **OpenSSF Scorecard**
@@ -40,19 +53,23 @@ language present) with the `security-extended` and `security-and-quality` suites
 
 Supply chain and runners:
 
-- Every action is pinned by commit SHA. Every downloaded tool is pinned by version and SHA-256
+- Every action is pinned by commit SHA. The tools that the scripts download are pinned by version and SHA-256
   ([tools/releases.txt](tools/releases.txt): actionlint, editorconfig-checker, gitleaks, lychee, npm, shfmt), the
   Python linters by hash ([tools/requirements.txt](tools/requirements.txt): ShellCheck, typos, yamllint, zizmor),
   and the npm packages by `package-lock.json`. Dependabot proposes updates for the actions, npm and pip, after a
   seven-day cooldown.
+- Not pinned by a hash in this repository: the runtimes, which the pinned `setup-node`, `setup-java` and
+  `setup-python` actions install (Node.js by exact version, [.node-version](.node-version); Java by major
+  version; Python by minor version, [.python-version](.python-version)), and Chrome, of which
+  `script/install_chrome.sh` installs the latest stable build (Chrome for Testing) at run time.
 - Every job starts with [harden-runner][] with `egress-policy: block` and an explicit list of allowed endpoints;
   sudo and containers are disabled except where a job needs them (the browser job lifts the Chrome sandbox
   restriction with sudo; Scorecard is a container action).
 - Every job has least-privilege permissions (nothing is writable by default), a timeout, and runs with
   `NODE_OPTIONS=--throw-deprecation` where Node.js runs.
-- Python is pinned in [.python-version](.python-version). `script/outdated_tools.sh` lets it stay behind the newest
-  CPython only while a linter of `tools/requirements.txt` has no wheel for the newer version (PyYAML, which
-  yamllint needs, has none for Python 3.15 yet).
+- `script/outdated_tools.sh` lets Python stay one minor version behind the newest CPython, and only while pip
+  reports that a pinned linter of `tools/requirements.txt` has no wheel for the newer version (the pinned PyYAML,
+  which yamllint needs, has none for Python 3.15). Any other answer of pip fails the check.
 
 ### Rules left off, and why
 
@@ -68,7 +85,8 @@ Supply chain and runners:
 - **No ESLint, unit tests, coverage or mutation testing (Stryker)**: there is no JavaScript to lint, test or
   mutate. `script/no_javascript.sh` fails the build if a script file, `<script>` element or inline event handler
   appears; add those gates together with any JavaScript.
-- **Warning gate**: two kinds of upstream output are skipped, nothing else. One line, by its exact text:
+- **Warning gate**: two kinds of upstream output are skipped, nothing else (a count of zero aside). One line, by
+  its exact text:
   harden-runner's `disable-sudo-and-containers` removes the docker-ce package, and dpkg notes that it left
   `/usr/libexec/docker` in place (any other dpkg warning still fails). And the JSON that `ossf/scorecard-action`
   prints (the triggering event, with its commit messages, and the SARIF results, where every check reads
@@ -84,7 +102,12 @@ Supply chain and runners:
 `script/check.sh` runs the checks of the CI, Workflow lint and Security workflows with the same settings (the
 GitHub-hosted dependency review, CodeQL, Scorecard and warning gates aside); its header lists what it needs.
 `script/check.sh --fast` runs the offline static checks; enable it as the pre-commit hook with
-`git config core.hooksPath .githooks`.
+`git config core.hooksPath .githooks`. Both scan the staged changes for secrets as well as the history. The hook
+checks the files as they are in the working tree, so stage everything that belongs to the commit first.
+
+The full run gives zizmor and lychee a GitHub token. Set `CHECK_GITHUB_TOKEN` to a fine-grained token with
+read-only access to public repositories and no other permission; without it they get the token of `gh`, which can
+usually write to every repository of its owner.
 
 ```sh
 npm ci

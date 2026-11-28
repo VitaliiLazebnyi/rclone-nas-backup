@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Fails when the site gains any JavaScript: a script file, a <script> element or an inline event handler.
-# The site is static HTML and CSS, so it has no ESLint, unit test or mutation testing gate; adding JavaScript
-# requires adding those gates first (in a separate .js file, never inline).
+# Fails when the site gains any JavaScript: a script file, a <script> element, an inline event handler (whatever
+# precedes the attribute: `"x"onclick=`, `<svg/onload=`), a javascript: URL, or a way to hide one of them from this
+# check or to load a document that this check does not read (a character reference such as &#106; or &Tab;, an
+# <iframe srcdoc>, a <meta http-equiv="refresh">).
+# The patterns read the files line by line, so they are one barrier among several (html-validate and the Nu
+# validator read the pages as documents): an attribute whose "=" is on the next line is not seen here.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -14,7 +17,8 @@ if [[ -n ${scripts} ]]; then
 fi
 
 inline=$(git ls-files -z -- '*.html' '*.svg' \
-  | xargs -0 -r grep -nEHi -e '<script|[[:space:]]on[a-z]+ *=|javascript:' -- || true)
+  | xargs -0 -r grep -nEHi -e '<script|(^|[^[:alnum:]_-])on[a-z]+[[:space:]]*=|javascript:' \
+    -e '&#|&(Tab|NewLine|colon);|srcdoc|http-equiv[[:space:]]*=[[:space:]]*["'\'']?refresh' -- || true)
 if [[ -n ${inline} ]]; then
   printf 'Inline JavaScript:\n%s\n\n' "${inline}"
   status=1

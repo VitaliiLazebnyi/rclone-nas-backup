@@ -1,6 +1,6 @@
 # The tools that CI downloads with script/install_tools.sh (release binaries for linux x86_64, and npm from the
 # npm registry), each pinned to a version and to its SHA-256. script/outdated_tools.sh fails while any version is
-# not the newest release.
+# behind a release that has been public for at least the Dependabot cooldown.
 # tool                version  sha256
 actionlint            1.7.12   8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
 editorconfig-checker  4.0.2    44efaef3ed14c6ab52eb87481d78e5e5c204796dccf26e2f4598a61ba17f8003
