@@ -68,8 +68,8 @@ Supply chain and runners:
 - Every job has least-privilege permissions (nothing is writable by default), a timeout, and runs with
   `NODE_OPTIONS=--throw-deprecation` where Node.js runs.
 - `script/outdated_tools.sh` lets Python stay one minor version behind the newest CPython, and only while pip
-  reports that a pinned linter of `tools/requirements.txt` has no wheel for the newer version (the pinned PyYAML,
-  which yamllint needs, has none for Python 3.15). Any other answer of pip fails the check.
+  reports that a pinned linter of `tools/requirements.txt` has no wheel for the newer version. Any other answer
+  of pip fails the check.
 
 ### Rules left off, and why
 
