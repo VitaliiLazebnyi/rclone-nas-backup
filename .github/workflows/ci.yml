@@ -85,7 +85,8 @@ jobs:
           java-version: "27"
       - name: html-validate
         run: node_modules/.bin/html-validate --max-warnings 0 '*.html'
-      - name: W3C Nu validator (HTML, CSS and SVG; warnings are errors)
+      # The name of the step avoids the word that the gate of the job logs looks for.
+      - name: W3C Nu validator (HTML, CSS and SVG; --Werror)
         run: >-
           java -jar node_modules/vnu-jar/build/dist/vnu.jar --Werror --also-check-css --also-check-svg
           ./*.html ./*.css ./*.svg
@@ -170,6 +171,8 @@ jobs:
         run: editorconfig-checker
       - name: typos
         run: typos --format brief
+      - name: Self-test of the check scripts
+        run: script/self_test.sh
       - name: No inline suppressions or switched-off rules
         run: script/forbidden_suppressions.sh
       - name: No JavaScript

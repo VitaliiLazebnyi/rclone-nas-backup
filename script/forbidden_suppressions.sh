@@ -6,10 +6,10 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# This script names the patterns, so it is not scanned for them. package-lock.json and tools/requirements.txt
-# only list dependencies.
+# This script names the patterns and script/self_test.sh feeds it examples of them, so the two are not scanned.
+# package-lock.json and tools/requirements.txt only list dependencies.
 files=$(git ls-files -z -- . ':(exclude)*.md' ':(exclude)script/forbidden_suppressions.sh' \
-  ':(exclude)package-lock.json' ':(exclude)tools/requirements.txt' | tr '\0' '\n')
+  ':(exclude)script/self_test.sh' ':(exclude)package-lock.json' ':(exclude)tools/requirements.txt' | tr '\0' '\n')
 
 status=0
 check() {
@@ -51,9 +51,25 @@ check 'dependency review allowance' \
 check 'harden-runner not blocking' 'egress-policy: *audit'
 check 'zizmor persona or threshold lowered' \
   'zizmor.*--(persona[= ](regular|auditor)|min-(severity|confidence)[= ](low|medium|high))'
+check 'lint findings tolerated' '--max-warnings[= ] *(-|[1-9])|--exit-code[= ] *0'
+check 'ShellCheck check excluded or severity raised' \
+  '(shellcheck|SHELLCHECK_OPTS).*[[:space:]"'\''=](-e|--exclude)[= ]|--severity[= ](info|warning|error)'
+check 'pa11y threshold, ignored rule or lowered level' 'pa11y.*--(threshold|ignore|level)|--threshold'
+check 'yamllint configuration replaced on the command line' \
+  'yamllint.*[[:space:]](-d|--config-data|-c|--config-file)[= ]'
+check 'lychee accepts failing links' 'lychee.*--(accept|skip-missing|offline)'
+check 'gitleaks scan narrowed' \
+  'gitleaks.*--(baseline-path|gitleaks-ignore-path|enable-rule|log-opts|max-target-megabytes)'
+
+# A step or a job of a workflow, or a command of the Git hook, that is switched off or whose failure is ignored.
+# (The scripts use `|| true` to read the result of a search, so they are not in the scope.)
+ignored='continue-on-error: *(true|\$\{\{)|\|\| *(true|:|exit 0)([[:space:];)]|$)'
+check 'failure ignored' "${ignored}|set +\\+[a-z]*e|set +\\+o +(errexit|pipefail)" '(\.github|\.githooks)/'
+check 'step or job switched off' '^[[:space:]-]*if: *["'\'']?(false|0|\$\{\{ *(false|0) *\}\})' '\.github/'
 
 # Rules switched off or lowered in the configuration files.
-check 'pa11y ignored rule' '"(ignore|hideElements)" *:' 'pa11y/'
+check 'pa11y ignored rule, threshold or lowered level' \
+  '"(ignore|hideElements|threshold)" *:|"level" *: *"error"|"includeWarnings" *: *false' 'pa11y/'
 check 'html-validate rule switched off' '"(off|warn)"|: *\[? *[01] *[],]' '\.htmlvalidate\.json'
 check 'Stylelint rule switched off' ': *null|severity"? *: *"?warning' '\.stylelintrc'
 check 'markdownlint rule switched off' ': *false' '\.markdownlint'

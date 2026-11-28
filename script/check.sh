@@ -5,12 +5,18 @@
 #
 # Usage: script/check.sh          every check
 #        script/check.sh --fast   the offline static checks only (the pre-commit hook): no browser audits, no
-#                                 link check, no registry or advisory lookups
+#                                 link check, no registry or advisory lookups. It scans the staged changes for
+#                                 secrets; the other checks read the files of the working tree. It includes
+#                                 script/self_test.sh, which takes most of its time (about half a minute).
 #
 # Needs: Node.js (.node-version) with the npm dependencies installed (`npm ci`), Python 3 (the linters of
 # tools/requirements.txt are installed into .venv-tools/ on first use), Java (Nu validator), jq, and on the PATH
 # the tools of tools/releases.txt: actionlint, editorconfig-checker, gitleaks, lychee and shfmt. The full run also
 # needs gh (authenticated) and Chrome or Chromium (CHROME_PATH).
+#
+# zizmor and lychee query the GitHub API with a token. CI gives them its read-only token; here they get
+# CHECK_GITHUB_TOKEN if it is set (create a fine-grained token with read-only access to public repositories and
+# no other permission), and otherwise the token of gh, which can usually write to every repository of its owner.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -60,6 +66,17 @@ run() {
   fi
 }
 
+# Runs a command with the GitHub token in the named environment variable. The token is exported in a subshell,
+# so it is neither on a command line (as with `env NAME=token command`) nor in the environment of other checks.
+with_token() {
+  local variable=${1}
+  shift
+  (
+    export "${variable}=${token}"
+    "$@"
+  )
+}
+
 # CI: Lint.
 run Prettier prettier --check .
 run Stylelint stylelint --max-warnings 0 '**/*.css'
@@ -69,6 +86,7 @@ run ShellCheck shellcheck --enable=all --severity=style script/*.sh .githooks/pr
 run shfmt shfmt --diff script/*.sh .githooks/pre-commit
 run editorconfig-checker editorconfig-checker
 run typos typos --format brief
+run 'Self-test of the check scripts' script/self_test.sh
 run 'No suppressions' script/forbidden_suppressions.sh
 run 'No JavaScript' script/no_javascript.sh
 run 'Stylesheet integrity' script/check_integrity.sh
@@ -83,24 +101,27 @@ run actionlint env SHELLCHECK_OPTS='--enable=all --severity=style' actionlint -c
 if [[ ${fast} == true ]]; then
   run zizmor zizmor --offline --persona pedantic --format plain .
 else
-  token=$(gh auth token)
-  run zizmor env GH_TOKEN="${token}" \
-    zizmor --persona pedantic --format plain .
+  token=${CHECK_GITHUB_TOKEN:-}
+  if [[ -z ${token} ]]; then
+    token=$(gh auth token)
+  fi
+  run zizmor with_token GH_TOKEN zizmor --persona pedantic --format plain .
 fi
 
-# Security: secrets.
-run gitleaks gitleaks git --redact --exit-code 1 .
+# Security: secrets, in the history and in the staged changes (what a commit is about to add: the pre-commit hook
+# runs before the commit exists, so the scan of the history alone would not see it).
+run 'gitleaks (history)' gitleaks git --redact --exit-code 1 .
+run 'gitleaks (staged changes)' gitleaks git --pre-commit --staged --redact --exit-code 1 .
 
 if [[ ${fast} == false ]]; then
   # Security: dependencies.
   run 'Lockfile' script/check_lockfile.sh
   run 'npm audit' npm audit --audit-level=low
   run 'npm audit signatures' npm audit signatures
-  run 'npm outdated' npm outdated
-  run 'Pinned tools are current' script/outdated_tools.sh
+  run 'Pinned packages, tools and runtimes are current' script/outdated_tools.sh
 
   # CI: Links.
-  run lychee env GITHUB_TOKEN="${token}" lychee --no-progress --include-fragments --index-files index.html \
+  run lychee with_token GITHUB_TOKEN lychee --no-progress --include-fragments --index-files index.html \
     --root-dir "${root}" --max-retries 3 '*.html' '*.md'
 
   # CI: Accessibility and Lighthouse, on a local server of the site.

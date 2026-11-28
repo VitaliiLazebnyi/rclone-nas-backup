@@ -45,15 +45,16 @@ jobs:
         run: npm audit --audit-level=low
       - name: Registry signatures and provenance attestations
         run: npm audit signatures
-      - name: Every npm package is on its newest release
-        run: npm outdated
-      # Python is needed to check whether the pinned linters have wheels for a newer Python (below).
+      # Python is needed to check whether the pinned linters have wheels for a newer Python.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
+      # A release counts once it has been public for the cooldown of Dependabot (.github/dependabot.yml), so this
+      # step asks for an update only after Dependabot has had the chance to propose it. Past that, an update is
+      # overdue, and the step fails on every pull request, on main and in the weekly run until it is made.
       - env:
           GH_TOKEN: ${{ github.token }}
-        name: Every pinned tool and runtime is on its newest release
+        name: No npm package, pinned tool or runtime is behind a release that is past the cooldown
         run: script/outdated_tools.sh
     timeout-minutes: 15
 
