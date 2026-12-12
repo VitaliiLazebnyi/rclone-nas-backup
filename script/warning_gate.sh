@@ -39,9 +39,9 @@ zero='(^|[^[:alnum:]_.,-])(0|[Nn][Oo]) +[Ww][Aa][Rr][Nn][Ii][Nn][Gg][Ss]?($|[^[:
 # - Lighthouse names the step of its trace engine that collects the warnings of the trace ("Warnings") in a
 #   progress line of every run. Only this exact line is skipped; what the step finds is in the report's
 #   runWarnings, which fail script/browser_audit.sh.
-# - github/codeql-action/init prints, in its "Validating workflow" group, the JSON of the extractor options of
-#   `codeql resolve languages`, whose descriptions say "DEPRECATED" and list the word "warnings" as a verbosity
-#   level. Only the JSON lines of that group are skipped.
+# - github/codeql-action/init prints, in its "Validating workflow" and "Load language configuration" groups, the JSON
+#   of the extractor options of `codeql resolve languages`, whose descriptions say "DEPRECATED" and list the word
+#   "warnings" as a verbosity level. Only the JSON lines of those groups are skipped.
 # - ossf/scorecard-action prints the JSON of the triggering event (commit messages included) and of its SARIF
 #   results, in which every check has `"problem.severity": "warning"`; the findings themselves go to code
 #   scanning. Only the JSON lines of that step (those that start with a quote or a bracket) are skipped; its log
@@ -75,10 +75,10 @@ while IFS=$'\t' read -r id name; do
     --header "Authorization: Bearer ${GH_TOKEN}" --header 'Accept: application/vnd.github+json' \
     "${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs")
   # Blank out (keeping the line numbers) the JSON lines of the scorecard-action step and of the "Validating workflow"
-  # group of github/codeql-action/init.
+  # and "Load language configuration" groups of github/codeql-action/init.
   log=$(printf '%s\n' "${log}" | awk '
     / ##\[group\]Run / { scorecard = index($0, "##[group]Run ossf/scorecard-action@") > 0 }
-    / ##\[group\]Validating workflow$/ { validating = 1 }
+    / ##\[group\](Validating workflow|Load language configuration)$/ { validating = 1 }
     / ##\[endgroup\]$/ { validating = 0 }
     (scorecard || validating) && /^[0-9TZ:.-]+ ([0-9\/]+ [0-9:]+ )?[ ]*["{}[\]]/ { print ""; next }
     { print }')

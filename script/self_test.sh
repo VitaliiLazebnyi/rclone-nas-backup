@@ -183,6 +183,8 @@ printf '%s\n' "${codeql[@]}" '2026-12-12T04:40:38.0000000Z "title" : "DEPRECATED
 expect_fail_with '6:' 'warning_gate.sh on the same JSON after the Validating workflow group' gate
 printf '%s\n' "${codeql[@]:1}" > "${box}/log"
 expect fail 'warning_gate.sh on the same JSON without the Validating workflow group' gate
+printf '%s\n' "${codeql[@]//Validating workflow/Load language configuration}" > "${box}/log"
+expect pass 'warning_gate.sh on the JSON that the Load language configuration group prints' gate
 
 # --- forbidden_suppressions.sh
 box=$(sandbox)
