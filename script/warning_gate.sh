@@ -39,6 +39,9 @@ zero='(^|[^[:alnum:]_.,-])(0|[Nn][Oo]) +[Ww][Aa][Rr][Nn][Ii][Nn][Gg][Ss]?($|[^[:
 # - Lighthouse names the step of its trace engine that collects the warnings of the trace ("Warnings") in a
 #   progress line of every run. Only this exact line is skipped; what the step finds is in the report's
 #   runWarnings, which fail script/browser_audit.sh.
+# - github/codeql-action/init prints, in its "Validating workflow" group, the JSON of the extractor options of
+#   `codeql resolve languages`, whose descriptions say "DEPRECATED" and list the word "warnings" as a verbosity
+#   level. Only the JSON lines of that group are skipped.
 # - ossf/scorecard-action prints the JSON of the triggering event (commit messages included) and of its SARIF
 #   results, in which every check has `"problem.severity": "warning"`; the findings themselves go to code
 #   scanning. Only the JSON lines of that step (those that start with a quote or a bracket) are skipped; its log
@@ -52,12 +55,12 @@ warnings() {
   # Without the terminal colors: in "ESC[33mwarning", the "m" would make the word part of a longer one.
   sed -e $'s/\033\\[[0-9;]*[A-Za-z]//g' | { grep -anE -e "${pattern}" || true; } \
     | { grep -avE -e "${upstream}" || true; } | while IFS= read -r hit; do
-    # The separator keeps the words on both sides of a removed count apart.
-    rest=$(sed -E -e "s/${zero}/ | /g" <<< "${hit#*:}")
-    if grep -aqE -e "${pattern}" <<< "${rest}"; then
-      printf '%s\n' "${hit}"
-    fi
-  done
+      # The separator keeps the words on both sides of a removed count apart.
+      rest=$(sed -E -e "s/${zero}/ | /g" <<< "${hit#*:}")
+      if grep -aqE -e "${pattern}" <<< "${rest}"; then
+        printf '%s\n' "${hit}"
+      fi
+    done
 }
 
 jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
@@ -71,10 +74,13 @@ while IFS=$'\t' read -r id name; do
   log=$(curl --fail --silent --show-error --location \
     --header "Authorization: Bearer ${GH_TOKEN}" --header 'Accept: application/vnd.github+json' \
     "${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs")
-  # Blank out (keeping the line numbers) the JSON lines of the scorecard-action step.
+  # Blank out (keeping the line numbers) the JSON lines of the scorecard-action step and of the "Validating workflow"
+  # group of github/codeql-action/init.
   log=$(printf '%s\n' "${log}" | awk '
     / ##\[group\]Run / { scorecard = index($0, "##[group]Run ossf/scorecard-action@") > 0 }
-    scorecard && /^[0-9TZ:.-]+ ([0-9\/]+ [0-9:]+ )?[ ]*["{}[\]]/ { print ""; next }
+    / ##\[group\]Validating workflow$/ { validating = 1 }
+    / ##\[endgroup\]$/ { validating = 0 }
+    (scorecard || validating) && /^[0-9TZ:.-]+ ([0-9\/]+ [0-9:]+ )?[ ]*["{}[\]]/ { print ""; next }
     { print }')
   hits=$(printf '%s\n' "${log}" | warnings)
   if [[ -n ${hits} ]]; then
