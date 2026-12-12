@@ -168,6 +168,24 @@ expect_fail_with '7:' 'warning_gate.sh on the same JSON after the scorecard-acti
 printf '%s\n' "${scorecard[@]:1}" > "${box}/log"
 expect fail 'warning_gate.sh on the same JSON without the scorecard-action step' gate
 
+# The JSON that github/codeql-action/init prints in its "Validating workflow" group is skipped; the same JSON
+# outside of that group is not.
+codeql=(
+  '2026-12-12T04:40:36.5062512Z ##[group]Validating workflow'
+  '2026-12-12T04:40:37.5691886Z {'
+  '2026-12-12T04:40:37.5712621Z             "title" : "DEPRECATED - Whether to use buildless (standalone) extraction.",'
+  '2026-12-12T04:40:37.5713752Z                 "pattern" : "^(off|errors|warnings|(info|progress))$"'
+  '2026-12-12T04:40:37.5876569Z ##[endgroup]'
+)
+printf '%s\n' "${codeql[@]}" > "${box}/log"
+expect pass 'warning_gate.sh on the JSON that the Validating workflow group prints' gate
+printf '%s\n' "${codeql[@]}" '2026-12-12T04:40:38.0000000Z "title" : "DEPRECATED - example",' > "${box}/log"
+expect_fail_with '6:' 'warning_gate.sh on the same JSON after the Validating workflow group' gate
+printf '%s\n' "${codeql[@]:1}" > "${box}/log"
+expect fail 'warning_gate.sh on the same JSON without the Validating workflow group' gate
+printf '%s\n' "${codeql[@]//Validating workflow/Load language configuration}" > "${box}/log"
+expect pass 'warning_gate.sh on the JSON that the Load language configuration group prints' gate
+
 # --- forbidden_suppressions.sh
 box=$(sandbox)
 put "${box}" .github/workflows/example.yml "    if: \${{ !cancelled() }}
